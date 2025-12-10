@@ -1,0 +1,372 @@
+# Live Order Board — React + Firebase (Vite)
+
+This repository contains a single-file preview of a production-ready React app using Tailwind CSS and Firebase Firestore to implement a Live Order Board for restaurant staff.
+
+---
+
+## Project layout (files included below)
+
+- package.json
+- README.md
+- .env.example
+- index.html
+- vite.config.js
+- src/main.jsx
+- src/App.jsx
+- src/firebase.js
+- src/styles.css
+- tailwind.config.cjs
+- postcss.config.cjs
+
+---
+
+## How to use
+
+1. Create a Firebase project at https://console.firebase.google.com
+2. Add a web app and copy the Firebase SDK config.
+3. Enable Firestore in the Firebase console (start in test mode for dev).
+4. Copy `.env.example` to `.env` and fill in the VITE_FIREBASE_* values.
+5. Install dependencies: `npm install` (this project uses Vite + React).
+6. Run locally: `npm run dev`.
+7. The app will store orders in Firestore collection `orders` and listen in real-time.
+
+---
+
+## Files
+
+--- package.json
+
+```json
+{
+  "name": "live-order-board",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "firebase": "^10.9.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.4.14",
+    "postcss": "^8.4.24",
+    "tailwindcss": "^3.4.7",
+    "vite": "^4.4.9"
+  }
+}
+```
+
+--- .env.example
+
+```
+VITE_FIREBASE_API_KEY=your_api_key
+VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+```
+
+--- index.html
+
+```html
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Order Board</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+```
+
+--- vite.config.js
+
+```js
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()]
+})
+```
+
+--- tailwind.config.cjs
+
+```js
+module.exports = {
+  content: ['./index.html', './src/**/*.{js,jsx}'],
+  theme: {
+    extend: {}
+  },
+  plugins: []
+}
+```
+
+--- postcss.config.cjs
+
+```js
+module.exports = {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {}
+  }
+}
+```
+
+--- src/styles.css
+
+```css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  height: 100%;
+}
+```
+
+--- src/firebase.js
+
+```js
+// Modular Firebase v9+ imports
+import { initializeApp } from 'firebase/app'
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  serverTimestamp,
+  query,
+  orderBy,
+  onSnapshot,
+  doc,
+  updateDoc
+} from 'firebase/firestore'
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID
+}
+
+const app = initializeApp(firebaseConfig)
+const db = getFirestore(app)
+
+const ordersCollection = collection(db, 'orders')
+
+export async function addOrder({ customer, items, notes }) {
+  const summary = items.trim()
+  const payload = {
+    customer: customer.trim() || 'Guest',
+    items: summary,
+    notes: notes || '',
+    status: 'New',
+    createdAt: serverTimestamp()
+  }
+  const ref = await addDoc(ordersCollection, payload)
+  return ref.id
+}
+
+export function subscribeOrders(onUpdate) {
+  // Orders ordered by createdAt ascending (older first)
+  const q = query(ordersCollection, orderBy('createdAt', 'asc'))
+  return onSnapshot(q, (snapshot) => {
+    const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+    onUpdate(data)
+  })
+}
+
+export async function updateOrderStatus(id, status) {
+  const ref = doc(db, 'orders', id)
+  await updateDoc(ref, { status })
+}
+
+export async function updateOrder(id, patch) {
+  const ref = doc(db, 'orders', id)
+  await updateDoc(ref, patch)
+}
+```
+
+--- src/main.jsx
+
+```jsx
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import App from './App'
+import './styles.css'
+
+createRoot(document.getElementById('root')).render(<App />)
+```
+
+--- src/App.jsx
+
+```jsx
+import React, { useEffect, useState } from 'react'
+import { addOrder, subscribeOrders, updateOrderStatus, updateOrder } from './firebase'
+
+const STATUSES = ['New', 'Preparing', 'Ready', 'Collected']
+
+export default function App() {
+  const [orders, setOrders] = useState([])
+  const [form, setForm] = useState({ customer: '', items: '', notes: '' })
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    const unsub = subscribeOrders((data) => {
+      setOrders(data)
+    })
+    return () => unsub()
+  }, [])
+
+  const handleChange = (e) => setForm((s) => ({ ...s, [e.target.name]: e.target.value }))
+
+  const handleAdd = async (e) => {
+    e.preventDefault()
+    if (!form.items.trim()) return
+    setLoading(true)
+    try {
+      await addOrder(form)
+      setForm({ customer: '', items: '', notes: '' })
+    } catch (err) {
+      console.error('Add order failed', err)
+      alert('Failed to add order. Check console.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const moveOrder = async (id, direction) => {
+    const order = orders.find((o) => o.id === id)
+    if (!order) return
+    const idx = STATUSES.indexOf(order.status)
+    const next = STATUSES[idx + direction]
+    if (!next) return
+    await updateOrderStatus(id, next)
+  }
+
+  const quickEdit = async (id) => {
+    const newNotes = prompt('Edit notes:')
+    if (newNotes === null) return
+    await updateOrder(id, { notes: newNotes })
+  }
+
+  const byStatus = (s) => orders.filter((o) => (o.status || 'New') === s)
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-6">
+      <header className="max-w-6xl mx-auto mb-6">
+        <h1 className="text-3xl font-bold">Live Order Board</h1>
+        <p className="text-sm text-slate-600">Realtime orders powered by Firebase Firestore</p>
+      </header>
+
+      <main className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <section className="col-span-1 lg:col-span-1">
+          <div className="bg-white p-4 rounded shadow">
+            <h2 className="font-semibold mb-3">New Order</h2>
+            <form onSubmit={handleAdd} className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium">Customer</label>
+                <input name="customer" value={form.customer} onChange={handleChange} className="mt-1 block w-full rounded p-2 border" placeholder="Name or table" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium">Items</label>
+                <input name="items" value={form.items} onChange={handleChange} className="mt-1 block w-full rounded p-2 border" placeholder="e.g. 2x Margherita, 1x Caesar salad" required />
+              </div>
+              <div>
+                <label className="block text-sm font-medium">Notes</label>
+                <input name="notes" value={form.notes} onChange={handleChange} className="mt-1 block w-full rounded p-2 border" placeholder="Allergies, extras..." />
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="submit" disabled={loading} className="px-3 py-2 bg-indigo-600 text-white rounded">Add</button>
+                <button type="button" onClick={() => setForm({ customer: '', items: '', notes: '' })} className="px-3 py-2 border rounded">Clear</button>
+              </div>
+            </form>
+
+            <div className="mt-4 text-xs text-slate-500">
+              Orders are saved to Firestore collection <code>orders</code> with fields: <code>customer</code>, <code>items</code>, <code>notes</code>, <code>status</code>, <code>createdAt</code>.
+            </div>
+          </div>
+        </section>
+
+        {STATUSES.map((status) => (
+          <section key={status} className="bg-white p-3 rounded shadow">
+            <h3 className="font-semibold mb-2">{status} <span className="text-sm text-slate-500">({byStatus(status).length})</span></h3>
+            <div className="space-y-2">
+              {byStatus(status).map((o) => (
+                <article key={o.id} className="p-3 border rounded bg-white">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-sm font-medium">{o.customer}</div>
+                      <div className="text-xs text-slate-600">{o.items}</div>
+                    </div>
+                    <div className="text-xs text-slate-500">{o.createdAt?.toDate ? new Date(o.createdAt.toDate()).toLocaleString() : ''}</div>
+                  </div>
+                  <div className="mt-2 text-sm text-slate-700">{o.notes}</div>
+
+                  <div className="mt-3 flex items-center gap-2">
+                    <button onClick={() => moveOrder(o.id, -1)} className="px-2 py-1 border rounded text-sm" disabled={STATUSES.indexOf(o.status) <= 0}>◀</button>
+                    <button onClick={() => moveOrder(o.id, +1)} className="px-2 py-1 border rounded text-sm" disabled={STATUSES.indexOf(o.status) >= STATUSES.length - 1}>▶</button>
+                    <button onClick={() => quickEdit(o.id)} className="ml-auto text-xs underline">Edit notes</button>
+                  </div>
+                </article>
+              ))}
+
+              {byStatus(status).length === 0 && <div className="text-xs text-slate-400">No orders</div>}
+            </div>
+          </section>
+        ))}
+      </main>
+
+      <footer className="max-w-6xl mx-auto mt-6 text-xs text-slate-500">
+        Built with ❤️ — open-source, copy to a GitHub repo and start using.
+      </footer>
+    </div>
+  )
+}
+```
+
+--- README.md
+
+```md
+# Live Order Board (React + Firebase)
+
+This small app is a realtime order board for restaurant staff. It uses Firebase Firestore for realtime updates.
+
+## Features
+- Add new orders with customer, items, notes
+- Orders progress through statuses: New → Preparing → Ready → Collected
+- Realtime updates across connected clients
+- Simple edit notes and move buttons
+
+## Setup
+1. Create Firebase project and enable Firestore.
+2. Copy `.env.example` to `.env` and fill with your Firebase config values.
+3. `npm install`
+4. `npm run dev`
+
+## Firestore shape
+Each document in `orders` contains:
+```json
+{
+  "customer": "Table 5",
+  "items": "1x Burger, 2x Fries",
+  "notes": "Allergy: nuts",
+  "status": "New",
+  "createdAt": "serverTimestamp"
+}
+```
+
+---
+
+Enjoy! If you want drag-and-drop status changes, user authentication, printing-ready receipts, or GitHub Actions to deploy to Firebase Hosting, tell me which feature to add next.
